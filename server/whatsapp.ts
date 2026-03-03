@@ -3,8 +3,7 @@ import makeWASocket, {
     DisconnectReason,
     WASocket,
     makeCacheableSignalKeyStore,
-    fetchLatestBaileysVersion,
-    makeInMemoryStore
+    fetchLatestBaileysVersion
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import { Server as SocketServer } from 'socket.io';
@@ -21,22 +20,24 @@ export class WhatsAppManager {
     private isReady: boolean = false;
     private authFolder = 'auth_info_baileys';
     private isInitializing: boolean = false;
-    private store = makeInMemoryStore({ logger: logger as any });
-    private storeFile = 'baileys_store_multi.json';
+    private messages: Record<string, any[]> = {};
+    private storeFile = 'baileys_store.json';
 
     private constructor(io: SocketServer) {
         this.io = io;
         console.log('WhatsAppManager instance created');
 
         try {
-            this.store.readFromFile(this.storeFile);
+            if (require('fs').existsSync(this.storeFile)) {
+                this.messages = JSON.parse(require('fs').readFileSync(this.storeFile, 'utf-8'));
+            }
         } catch (e) {
-            console.log('No store file found, starting fresh');
+            console.log('No store file found or invalid JSON, starting fresh');
         }
 
         setInterval(() => {
             try {
-                this.store.writeToFile(this.storeFile);
+                require('fs').writeFileSync(this.storeFile, JSON.stringify(this.messages));
             } catch (e) {
                 console.error('Failed to save store:', e);
             }
@@ -53,8 +54,8 @@ export class WhatsAppManager {
 
             socket.on('get-chat-history', (phone: string) => {
                 const jid = this.formatJid(phone);
-                const messages = this.store.messages[jid]?.array || [];
-                socket.emit('chat-history', { phone, messages });
+                const history = this.messages[jid] || [];
+                socket.emit('chat-history', { phone, messages: history });
             });
         });
     }
@@ -110,10 +111,37 @@ export class WhatsAppManager {
                 browser: ['Ubuntu', 'Chrome', '120.0.6099.129'],
             });
 
-            this.store.bind(this.sock.ev);
             this.sock.ev.on('creds.update', () => {
                 console.log('--- CREDS UPDATED, SAVING... ---');
                 saveCreds();
+            });
+
+            this.sock.ev.on('messages.upsert', ({ messages, type }) => {
+                if (type === 'notify') {
+                    for (const msg of messages) {
+                        const jid = msg.key.remoteJid;
+                        if (!jid) continue;
+                        if (!this.messages[jid]) this.messages[jid] = [];
+                        this.messages[jid].push(msg);
+                        if (this.messages[jid].length > 50) this.messages[jid].shift();
+
+                        // Notify client if they are viewing this chat
+                        this.io?.emit('new-message', { jid, message: msg });
+                    }
+                }
+            });
+
+            this.sock.ev.on('messaging-history.set', ({ chats, contacts, messages, isLatest }) => {
+                console.log(`Received history sync: ${messages.length} messages`);
+                for (const msg of messages) {
+                    const jid = msg.key.remoteJid;
+                    if (!jid) continue;
+                    if (!this.messages[jid]) this.messages[jid] = [];
+                    // Check if message already exists
+                    if (!this.messages[jid].find(m => m.key.id === msg.key.id)) {
+                        this.messages[jid].push(msg);
+                    }
+                }
             });
 
             this.sock.ev.on('connection.update', (update) => {

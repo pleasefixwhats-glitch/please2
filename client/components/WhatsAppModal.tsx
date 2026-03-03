@@ -67,19 +67,30 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
             });
 
             socketRef.current.on('bulk-send-status', (update: BulkSendUpdate) => {
-                setUpdates(prev => ({ ...prev, [update.phone]: update }));
-                if (Object.keys(updates).length + 1 >= unlockedSelectedLeads.length) {
-                    setIsSending(false);
-                }
+                setUpdates(prev => {
+                    const next = { ...prev, [update.phone]: update };
+                    if (Object.keys(next).length >= unlockedSelectedLeads.length) {
+                        setIsSending(false);
+                    }
+                    return next;
+                });
             });
 
             socketRef.current.on('chat-history', ({ phone, messages }) => {
                 setHistory(messages);
             });
 
-            if (unlockedSelectedLeads.length === 1) {
-                setSelectedChat(unlockedSelectedLeads[0].phone);
-                socketRef.current.emit('get-chat-history', unlockedSelectedLeads[0].phone);
+            socketRef.current.on('new-message', ({ jid, message }) => {
+                const phoneId = jid.split('@')[0];
+                if (selectedChat && phoneId.includes(selectedChat.replace(/\D/g, ''))) {
+                    setHistory(prev => [...prev, message]);
+                }
+            });
+
+            if (unlockedSelectedLeads.length > 0 && !selectedChat) {
+                const firstPhone = unlockedSelectedLeads[0].phone;
+                setSelectedChat(firstPhone);
+                socketRef.current.emit('get-chat-history', firstPhone);
             }
         }
 
@@ -196,19 +207,41 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
                             )}
                         </div>
 
-                        {history.length > 0 && (
+                        {unlockedSelectedLeads.length > 1 && (
+                            <div className="flex flex-wrap gap-1 mb-2 max-h-[100px] overflow-y-auto p-1 border rounded bg-slate-50 dark:bg-slate-900">
+                                {unlockedSelectedLeads.map(lead => (
+                                    <Button
+                                        key={lead.id}
+                                        variant={selectedChat === lead.phone ? "default" : "outline"}
+                                        size="sm"
+                                        className="h-7 text-[10px] px-2 py-0"
+                                        onClick={() => {
+                                            setSelectedChat(lead.phone);
+                                            socketRef.current?.emit('get-chat-history', lead.phone);
+                                        }}
+                                    >
+                                        {lead.name}
+                                    </Button>
+                                ))}
+                            </div>
+                        )}
+
+                        {history.length > 0 ? (
                             <div className="space-y-2">
-                                <label className="text-sm font-medium">Recent Chat History ({selectedChat})</label>
-                                <ScrollArea className="h-[150px] w-full rounded-md border p-4 bg-slate-50 dark:bg-slate-900">
+                                <div className="flex items-center justify-between">
+                                    <label className="text-sm font-medium">Recent Chat History ({selectedChat})</label>
+                                    <Button variant="ghost" size="sm" className="h-6 text-[10px]" onClick={() => socketRef.current?.emit('get-chat-history', selectedChat)}>Refresh</Button>
+                                </div>
+                                <ScrollArea className="h-[150px] w-full rounded-md border p-4 bg-slate-100 dark:bg-slate-900 shadow-inner">
                                     <div className="space-y-4">
                                         {history.map((msg, i) => {
                                             const isMe = msg.key?.fromMe;
                                             const content = msg.message?.conversation || msg.message?.extendedTextMessage?.text || (msg.message?.imageMessage ? "📷 Image" : "Message");
                                             return (
                                                 <div key={i} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
-                                                    <div className={`max-w-[80%] rounded-lg px-3 py-2 text-sm ${
+                                                    <div className={`max-w-[80%] rounded-lg px-3 py-2 text-sm shadow-sm ${
                                                         isMe ? 'bg-[#DCF8C6] dark:bg-[#056162] text-slate-900 dark:text-white' : 'bg-white dark:bg-slate-800'
-                                                    } border`}>
+                                                    } border border-slate-200 dark:border-slate-700`}>
                                                         {content}
                                                     </div>
                                                 </div>
@@ -216,6 +249,10 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
                                         })}
                                     </div>
                                 </ScrollArea>
+                            </div>
+                        ) : selectedChat && (
+                            <div className="text-[10px] text-slate-400 text-center py-2 bg-slate-50 dark:bg-slate-900/50 rounded">
+                                No chat history found for {selectedChat}. New messages will appear here.
                             </div>
                         )}
 
