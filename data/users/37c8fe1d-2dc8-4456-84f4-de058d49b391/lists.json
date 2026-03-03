@@ -1,0 +1,48 @@
+[
+  {
+    "id": "1772556391633",
+    "name": "3",
+    "leads": [
+      {
+        "id": 8,
+        "name": "Amanda Brown",
+        "industry": "Energy",
+        "location": "Japan",
+        "email": "amanda.brown@energyjp.jp",
+        "phone": "(03) 555-0108",
+        "website": "energyjp.jp",
+        "emailUnlocked": true,
+        "phoneUnlocked": true,
+        "createdAt": 1772556328625,
+        "source": "csv"
+      },
+      {
+        "id": 26,
+        "name": "Ashley Garcia",
+        "industry": "Science & Technology",
+        "location": "Sweden",
+        "email": "ashley.garcia@scitech.se",
+        "phone": "(08) 555-0126",
+        "website": "scitech.se",
+        "emailUnlocked": true,
+        "phoneUnlocked": true,
+        "createdAt": 1772556328625,
+        "source": "csv"
+      },
+      {
+        "id": 40,
+        "name": "Angela Johnson",
+        "industry": "Materials",
+        "location": "Vietnam",
+        "email": "angela.johnson@materialsvn.vn",
+        "phone": "(08) 555-0140",
+        "website": "materialsvn.vn",
+        "emailUnlocked": true,
+        "phoneUnlocked": true,
+        "createdAt": 1772556328625,
+        "source": "csv"
+      }
+    ],
+    "createdAt": 1772556391633
+  }
+]
