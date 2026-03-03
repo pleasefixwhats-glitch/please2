@@ -2,7 +2,9 @@ import makeWASocket, {
     useMultiFileAuthState,
     DisconnectReason,
     WASocket,
-    makeCacheableSignalKeyStore
+    makeCacheableSignalKeyStore,
+    fetchLatestBaileysVersion,
+    makeInMemoryStore
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import { Server as SocketServer } from 'socket.io';
@@ -19,12 +21,28 @@ export class WhatsAppManager {
     private isReady: boolean = false;
     private authFolder = 'auth_info_baileys';
     private isInitializing: boolean = false;
+    private store = makeInMemoryStore({ logger: logger as any });
+    private storeFile = 'baileys_store_multi.json';
 
     private constructor(io: SocketServer) {
         this.io = io;
         console.log('WhatsAppManager instance created');
-        this.init();
 
+        try {
+            this.store.readFromFile(this.storeFile);
+        } catch (e) {
+            console.log('No store file found, starting fresh');
+        }
+
+        setInterval(() => {
+            try {
+                this.store.writeToFile(this.storeFile);
+            } catch (e) {
+                console.error('Failed to save store:', e);
+            }
+        }, 10_000);
+
+        this.init();
         this.setupSocketHandlers();
     }
 
@@ -32,7 +50,21 @@ export class WhatsAppManager {
         this.io?.on('connection', (socket) => {
             console.log('Socket client connected, ID:', socket.id);
             socket.emit('whatsapp-status', this.getStatus());
+
+            socket.on('get-chat-history', (phone: string) => {
+                const jid = this.formatJid(phone);
+                const messages = this.store.messages[jid]?.array || [];
+                socket.emit('chat-history', { phone, messages });
+            });
         });
+    }
+
+    private formatJid(phone: string) {
+        let id = phone.replace(/\D/g, '');
+        if (!id.endsWith('@s.whatsapp.net')) {
+            id += '@s.whatsapp.net';
+        }
+        return id;
     }
 
     public static getInstance(io?: SocketServer): WhatsAppManager {
@@ -44,6 +76,8 @@ export class WhatsAppManager {
             // Refresh io if needed
             globalInstance.whatsappManager.io = io;
             globalInstance.whatsappManager.setupSocketHandlers();
+            console.log('WhatsAppManager instance refreshed, re-initializing...');
+            globalInstance.whatsappManager.init();
         }
         return globalInstance.whatsappManager;
     }
@@ -66,22 +100,21 @@ export class WhatsAppManager {
 
             console.log('--- Initializing WhatsApp Socket ---');
             const { state, saveCreds } = await useMultiFileAuthState(this.authFolder);
+            const { version, isLatest } = await fetchLatestBaileysVersion();
+            console.log(`Using WA version: ${version.join('.')}, isLatest: ${isLatest}`);
 
             this.sock = makeWASocket({
-                auth: {
-                    creds: state.creds,
-                    keys: makeCacheableSignalKeyStore(state.keys, logger as any),
-                },
-                printQRInTerminal: false,
+                version,
+                auth: state,
                 logger: logger as any,
-                browser: ['Linux', 'Chrome', '121.0.6167.184'],
-                connectTimeoutMs: 60000,
-                defaultQueryTimeoutMs: 60000,
-                generateHighQualityLinkPreview: false,
-                retryRequestDelayMs: 5000,
+                browser: ['Ubuntu', 'Chrome', '120.0.6099.129'],
             });
 
-            this.sock.ev.on('creds.update', saveCreds);
+            this.store.bind(this.sock.ev);
+            this.sock.ev.on('creds.update', () => {
+                console.log('--- CREDS UPDATED, SAVING... ---');
+                saveCreds();
+            });
 
             this.sock.ev.on('connection.update', (update) => {
                 const { connection, lastDisconnect, qr } = update;

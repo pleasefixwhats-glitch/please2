@@ -173,17 +173,17 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
                         </div>
 
                         <div className="flex items-center gap-2">
-                            <Input 
-                                type="file" 
-                                id="media-upload" 
-                                className="hidden" 
+                            <Input
+                                type="file"
+                                id="media-upload"
+                                className="hidden"
                                 accept="image/*"
                                 onChange={(e) => setFile(e.target.files?.[0] || null)}
                                 disabled={isSending}
                             />
-                            <Button 
-                                variant="outline" 
-                                size="sm" 
+                            <Button
+                                variant="outline"
+                                size="sm"
                                 onClick={() => document.getElementById('media-upload')?.click()}
                                 disabled={isSending}
                                 className="h-9"
@@ -195,6 +195,29 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
                                 <Button variant="ghost" size="sm" onClick={() => setFile(null)}>Remove</Button>
                             )}
                         </div>
+
+                        {history.length > 0 && (
+                            <div className="space-y-2">
+                                <label className="text-sm font-medium">Recent Chat History ({selectedChat})</label>
+                                <ScrollArea className="h-[150px] w-full rounded-md border p-4 bg-slate-50 dark:bg-slate-900">
+                                    <div className="space-y-4">
+                                        {history.map((msg, i) => {
+                                            const isMe = msg.key?.fromMe;
+                                            const content = msg.message?.conversation || msg.message?.extendedTextMessage?.text || (msg.message?.imageMessage ? "📷 Image" : "Message");
+                                            return (
+                                                <div key={i} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                                                    <div className={`max-w-[80%] rounded-lg px-3 py-2 text-sm ${
+                                                        isMe ? 'bg-[#DCF8C6] dark:bg-[#056162] text-slate-900 dark:text-white' : 'bg-white dark:bg-slate-800'
+                                                    } border`}>
+                                                        {content}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </ScrollArea>
+                            </div>
+                        )}
 
                         {isSending && (
                             <div className="max-h-[120px] overflow-y-auto border rounded-md p-2 text-xs space-y-1 bg-slate-50 dark:bg-slate-900">

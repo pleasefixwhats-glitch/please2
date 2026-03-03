@@ -25,7 +25,7 @@
     "@stripe/stripe-js": "^8.6.0",
     "@supabase/supabase-js": "^2.89.0",
     "@types/multer": "^2.0.0",
-    "@whiskeysockets/baileys": "7.0.0-rc.9",
+    "@whiskeysockets/baileys": "^6.7.9",
     "dotenv": "^17.2.1",
     "express": "^5.1.0",
     "multer": "^2.1.0",
