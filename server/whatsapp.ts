@@ -63,6 +63,11 @@ export class WhatsAppManager {
                 console.log('WhatsApp initialization requested via socket');
                 this.init();
             });
+
+            socket.on('whatsapp-reset', () => {
+                console.log('WhatsApp reset requested via socket');
+                this.reset();
+            });
         });
     }
 
@@ -88,6 +93,37 @@ export class WhatsAppManager {
         return globalInstance.whatsappManager;
     }
 
+    public async reset() {
+        console.log('--- RESETTING WHATSAPP SESSION ---');
+        this.isReady = false;
+        this.qr = null;
+        this.isInitializing = false;
+
+        if (this.sock) {
+            try {
+                this.sock.ev.removeAllListeners('connection.update');
+                this.sock.ev.removeAllListeners('creds.update');
+                this.sock.end(undefined);
+            } catch (e) {
+                console.error('Error ending socket during reset:', e);
+            }
+            this.sock = null;
+        }
+
+        try {
+            if (fs.existsSync(this.authFolder)) {
+                fs.rmSync(this.authFolder, { recursive: true, force: true });
+                console.log('Auth folder cleared');
+            }
+        } catch (e) {
+            console.error('Error clearing auth folder:', e);
+        }
+
+        this.io?.emit('whatsapp-status', this.getStatus());
+        // Re-initialize to get a fresh QR
+        this.init();
+    }
+
     async init() {
         if (this.isInitializing) return;
         if (this.isReady) {
@@ -109,8 +145,9 @@ export class WhatsAppManager {
                 }
             }
 
-            console.log('--- Initializing WhatsApp Socket ---');
-            const { state, saveCreds } = await useMultiFileAuthState(this.authFolder);
+        console.log('--- Initializing WhatsApp Socket ---');
+        this.io?.emit('whatsapp-status', this.getStatus());
+        const { state, saveCreds } = await useMultiFileAuthState(this.authFolder);
             const { version, isLatest } = await fetchLatestBaileysVersion();
             console.log(`Using WA version: ${version.join('.')}, isLatest: ${isLatest}`);
 
@@ -170,6 +207,12 @@ export class WhatsAppManager {
                     const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
 
                     console.log(`WhatsApp CLOSED. Msg: ${error?.message}, Status: ${statusCode}, Reconnecting: ${shouldReconnect}`);
+
+                    if (statusCode === 401) {
+                        console.log('Unauthorized (401), clearing session...');
+                        this.reset();
+                        return;
+                    }
 
                     this.isReady = false;
                     this.qr = null;

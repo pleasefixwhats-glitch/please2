@@ -113,6 +113,15 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
         };
     }, [open]);
 
+    const handleReset = () => {
+        if (socketRef.current) {
+            console.log('Requesting WhatsApp reset...');
+            setStatus({ isReady: false, qr: null });
+            socketRef.current.emit('whatsapp-reset');
+            toast.info("Resetting session, please wait for new QR code...");
+        }
+    };
+
     const handleSend = async () => {
         if (!message && !file) {
             toast.error("Please enter a message or attach an image");
@@ -308,17 +317,34 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
                 )}
 
                 <DialogFooter className="gap-2 sm:gap-0">
-                    <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
-                    {status.isReady && (
-                        <Button 
-                            className="bg-[#25D366] hover:bg-[#128C7E] text-white" 
-                            onClick={handleSend}
-                            disabled={isSending || unlockedSelectedLeads.length === 0}
-                        >
-                            <Send className="h-4 w-4 mr-2" />
-                            {isSending ? 'Sending...' : 'Send Bulk Message'}
-                        </Button>
-                    )}
+                    <div className="flex w-full justify-between items-center">
+                        <div>
+                            {!status.isReady && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-xs text-red-500 hover:text-red-600 hover:bg-red-50"
+                                    onClick={handleReset}
+                                >
+                                    Reset Connection
+                                </Button>
+                            )}
+                        </div>
+                        <div className="flex gap-2">
+                            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>Close</Button>
+                            {status.isReady && (
+                                <Button
+                                    className="bg-[#25D366] hover:bg-[#128C7E] text-white"
+                                    size="sm"
+                                    onClick={handleSend}
+                                    disabled={isSending || unlockedSelectedLeads.length === 0}
+                                >
+                                    <Send className="h-4 w-4 mr-2" />
+                                    {isSending ? 'Sending...' : 'Send Bulk Message'}
+                                </Button>
+                            )}
+                        </div>
+                    </div>
                 </DialogFooter>
             </DialogContent>
         </Dialog>
