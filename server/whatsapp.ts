@@ -95,33 +95,43 @@ export class WhatsAppManager {
 
     public async reset() {
         console.log('--- RESETTING WHATSAPP SESSION ---');
-        this.isReady = false;
-        this.qr = null;
-        this.isInitializing = false;
-
-        if (this.sock) {
-            try {
-                this.sock.ev.removeAllListeners('connection.update');
-                this.sock.ev.removeAllListeners('creds.update');
-                this.sock.end(undefined);
-            } catch (e) {
-                console.error('Error ending socket during reset:', e);
-            }
-            this.sock = null;
-        }
-
         try {
-            if (fs.existsSync(this.authFolder)) {
-                fs.rmSync(this.authFolder, { recursive: true, force: true });
-                console.log('Auth folder cleared');
-            }
-        } catch (e) {
-            console.error('Error clearing auth folder:', e);
-        }
+            this.isReady = false;
+            this.qr = null;
+            this.isInitializing = false;
 
-        this.io?.emit('whatsapp-status', this.getStatus());
-        // Re-initialize to get a fresh QR
-        this.init();
+            if (this.sock) {
+                console.log('Ending existing socket...');
+                try {
+                    this.sock.ev.removeAllListeners('connection.update');
+                    this.sock.ev.removeAllListeners('creds.update');
+                    this.sock.end(undefined);
+                } catch (e) {
+                    console.error('Error ending socket during reset:', e);
+                }
+                this.sock = null;
+            }
+
+            // Small delay to ensure files are released
+            await new Promise(resolve => setTimeout(resolve, 1000));
+
+            console.log('Clearing auth folder...');
+            try {
+                if (fs.existsSync(this.authFolder)) {
+                    fs.rmSync(this.authFolder, { recursive: true, force: true });
+                    console.log('Auth folder cleared successfully');
+                }
+            } catch (e) {
+                console.error('Error clearing auth folder:', e);
+            }
+
+            this.io?.emit('whatsapp-status', this.getStatus());
+            console.log('Triggering fresh init after reset...');
+            await this.init();
+        } catch (error) {
+            console.error('Critical error during reset:', error);
+            this.isInitializing = false;
+        }
     }
 
     async init() {
@@ -195,7 +205,7 @@ export class WhatsAppManager {
                 const { connection, lastDisconnect, qr } = update;
 
                 if (qr) {
-                    console.log('--- NEW QR CODE GENERATED ---');
+                    console.log('--- NEW QR CODE GENERATED, emitting to socket ---');
                     this.qr = qr;
                     this.io?.emit('whatsapp-qr', qr);
                     this.io?.emit('whatsapp-status', this.getStatus());
@@ -209,8 +219,9 @@ export class WhatsAppManager {
                     console.log(`WhatsApp CLOSED. Msg: ${error?.message}, Status: ${statusCode}, Reconnecting: ${shouldReconnect}`);
 
                     if (statusCode === 401) {
-                        console.log('Unauthorized (401), clearing session...');
-                        this.reset();
+                        console.log('Unauthorized (401), triggering reset...');
+                        // Use setImmediate or process.nextTick to avoid recursion issues in event emitter
+                        setImmediate(() => this.reset());
                         return;
                     }
 
