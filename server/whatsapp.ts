@@ -8,6 +8,7 @@ import makeWASocket, {
 import { Boom } from '@hapi/boom';
 import { Server as SocketServer } from 'socket.io';
 import pino from 'pino';
+import fs from 'node:fs';
 import { WhatsAppStatus, BulkSendUpdate } from '../shared/api';
 
 const logger = pino({ level: 'debug' });
@@ -28,8 +29,8 @@ export class WhatsAppManager {
         console.log('WhatsAppManager instance created');
 
         try {
-            if (require('fs').existsSync(this.storeFile)) {
-                this.messages = JSON.parse(require('fs').readFileSync(this.storeFile, 'utf-8'));
+            if (fs.existsSync(this.storeFile)) {
+                this.messages = JSON.parse(fs.readFileSync(this.storeFile, 'utf-8'));
             }
         } catch (e) {
             console.log('No store file found or invalid JSON, starting fresh');
@@ -37,13 +38,12 @@ export class WhatsAppManager {
 
         setInterval(() => {
             try {
-                require('fs').writeFileSync(this.storeFile, JSON.stringify(this.messages));
+                fs.writeFileSync(this.storeFile, JSON.stringify(this.messages));
             } catch (e) {
                 console.error('Failed to save store:', e);
             }
         }, 10_000);
 
-        this.init();
         this.setupSocketHandlers();
     }
 
@@ -55,7 +55,13 @@ export class WhatsAppManager {
             socket.on('get-chat-history', (phone: string) => {
                 const jid = this.formatJid(phone);
                 const history = this.messages[jid] || [];
+                console.log(`Sending history for ${phone}: ${history.length} messages`);
                 socket.emit('chat-history', { phone, messages: history });
+            });
+
+            socket.on('whatsapp-init', () => {
+                console.log('WhatsApp initialization requested via socket');
+                this.init();
             });
         });
     }
@@ -77,14 +83,18 @@ export class WhatsAppManager {
             // Refresh io if needed
             globalInstance.whatsappManager.io = io;
             globalInstance.whatsappManager.setupSocketHandlers();
-            console.log('WhatsAppManager instance refreshed, re-initializing...');
-            globalInstance.whatsappManager.init();
+            console.log('WhatsAppManager instance refreshed');
         }
         return globalInstance.whatsappManager;
     }
 
     async init() {
         if (this.isInitializing) return;
+        if (this.isReady) {
+            console.log('WhatsApp already connected');
+            this.io?.emit('whatsapp-status', this.getStatus());
+            return;
+        }
         this.isInitializing = true;
 
         try {
@@ -222,6 +232,8 @@ export class WhatsAppManager {
                 this.io?.emit('bulk-send-status', { phone: lead.phone, status: 'failed', error: String(error) } as BulkSendUpdate);
             }
         }
+        console.log('--- BULK SEND COMPLETED ---');
+        this.io?.emit('bulk-send-completed', { total: leads.length });
     }
 
     getStatus(): WhatsAppStatus {

@@ -49,11 +49,18 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
 
             socketRef.current.on('connect', () => {
                 console.log('Socket.io connected with ID:', socketRef.current?.id);
+                // Trigger WhatsApp initialization ONLY when the modal is opened
+                socketRef.current?.emit('whatsapp-init');
             });
 
             socketRef.current.on('connect_error', (err) => {
                 console.error('Socket.io connection error:', err);
-                toast.error('Connection error. Please try again.');
+                // Try websocket transport if polling fails
+                if (socketRef.current && socketRef.current.io.opts.transports.includes('polling')) {
+                    console.log('Switching to websocket transport...');
+                    socketRef.current.io.opts.transports = ['websocket'];
+                }
+                toast.error('Connection error. Retrying...');
             });
 
             socketRef.current.on('whatsapp-status', (newStatus: WhatsAppStatus) => {
@@ -69,14 +76,18 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
             socketRef.current.on('bulk-send-status', (update: BulkSendUpdate) => {
                 setUpdates(prev => {
                     const next = { ...prev, [update.phone]: update };
-                    if (Object.keys(next).length >= unlockedSelectedLeads.length) {
-                        setIsSending(false);
-                    }
+                    // We now use bulk-send-completed for final state, but keep this as safety
                     return next;
                 });
             });
 
+            socketRef.current.on('bulk-send-completed', ({ total }) => {
+                setIsSending(false);
+                toast.success(`Bulk sending to ${total} leads completed!`);
+            });
+
             socketRef.current.on('chat-history', ({ phone, messages }) => {
+                console.log(`Received history for ${phone}:`, messages);
                 setHistory(messages);
             });
 
@@ -236,7 +247,25 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
                                     <div className="space-y-4">
                                         {history.map((msg, i) => {
                                             const isMe = msg.key?.fromMe;
-                                            const content = msg.message?.conversation || msg.message?.extendedTextMessage?.text || (msg.message?.imageMessage ? "📷 Image" : "Message");
+                                            const messageContent = msg.message;
+                                            let content = "";
+
+                                            if (messageContent?.conversation) {
+                                                content = messageContent.conversation;
+                                            } else if (messageContent?.extendedTextMessage?.text) {
+                                                content = messageContent.extendedTextMessage.text;
+                                            } else if (messageContent?.imageMessage) {
+                                                content = messageContent.imageMessage.caption || "📷 Image";
+                                            } else if (messageContent?.videoMessage) {
+                                                content = messageContent.videoMessage.caption || "🎥 Video";
+                                            } else if (messageContent?.buttonsResponseMessage?.selectedButtonId) {
+                                                content = `🔘 Button: ${messageContent.buttonsResponseMessage.selectedDisplayText}`;
+                                            } else if (messageContent?.listResponseMessage?.title) {
+                                                content = `📝 List: ${messageContent.listResponseMessage.title}`;
+                                            } else {
+                                                content = "Message";
+                                            }
+
                                             return (
                                                 <div key={i} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
                                                     <div className={`max-w-[80%] rounded-lg px-3 py-2 text-sm shadow-sm ${
