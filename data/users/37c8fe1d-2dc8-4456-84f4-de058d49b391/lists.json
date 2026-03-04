@@ -1,48 +1,51 @@
 [
   {
-    "id": "1772556391633",
-    "name": "3",
+    "id": "1772591800815",
+    "name": "5",
     "leads": [
       {
-        "id": 8,
-        "name": "Amanda Brown",
-        "industry": "Energy",
-        "location": "Japan",
-        "email": "amanda.brown@energyjp.jp",
-        "phone": "(03) 555-0108",
-        "website": "energyjp.jp",
+        "id": 71,
+        "name": "khalil one",
+        "industry": "tt",
+        "location": "ttt",
+        "email": "tttt@tt.com",
+        "phone": "971508919446",
+        "website": "t",
         "emailUnlocked": true,
         "phoneUnlocked": true,
-        "createdAt": 1772556328625,
-        "source": "csv"
+        "isImported": true,
+        "createdAt": 1772591788983,
+        "source": "imported"
       },
       {
-        "id": 26,
-        "name": "Ashley Garcia",
-        "industry": "Science & Technology",
-        "location": "Sweden",
-        "email": "ashley.garcia@scitech.se",
-        "phone": "(08) 555-0126",
-        "website": "scitech.se",
+        "id": 72,
+        "name": "khalil two",
+        "industry": "tt",
+        "location": "ttt",
+        "email": "tttt@tt.com",
+        "phone": "971508919446",
+        "website": "tt",
         "emailUnlocked": true,
         "phoneUnlocked": true,
-        "createdAt": 1772556328625,
-        "source": "csv"
+        "isImported": true,
+        "createdAt": 1772591788983,
+        "source": "imported"
       },
       {
-        "id": 40,
-        "name": "Angela Johnson",
-        "industry": "Materials",
-        "location": "Vietnam",
-        "email": "angela.johnson@materialsvn.vn",
-        "phone": "(08) 555-0140",
-        "website": "materialsvn.vn",
+        "id": 73,
+        "name": "khalil three",
+        "industry": "tt",
+        "location": "ttt",
+        "email": "tttt@tt.com",
+        "phone": "971508919446",
+        "website": "ttt",
         "emailUnlocked": true,
         "phoneUnlocked": true,
-        "createdAt": 1772556328625,
-        "source": "csv"
+        "isImported": true,
+        "createdAt": 1772591788983,
+        "source": "imported"
       }
     ],
-    "createdAt": 1772556391633
+    "createdAt": 1772591800815
   }
 ]
