@@ -2,11 +2,13 @@ import makeWASocket, {
     useMultiFileAuthState,
     DisconnectReason,
     WASocket,
-    makeCacheableSignalKeyStore
+    makeCacheableSignalKeyStore,
+    fetchLatestBaileysVersion
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import { Server as SocketServer } from 'socket.io';
 import pino from 'pino';
+import fs from 'node:fs';
 import { WhatsAppStatus, BulkSendUpdate } from '../shared/api';
 
 const logger = pino({ level: 'debug' });
@@ -23,7 +25,6 @@ export class WhatsAppManager {
     private constructor(io: SocketServer) {
         this.io = io;
         console.log('WhatsAppManager instance created');
-        this.init();
 
         this.setupSocketHandlers();
     }
@@ -32,7 +33,30 @@ export class WhatsAppManager {
         this.io?.on('connection', (socket) => {
             console.log('Socket client connected, ID:', socket.id);
             socket.emit('whatsapp-status', this.getStatus());
+
+            socket.on('whatsapp-init', () => {
+                console.log('WhatsApp initialization requested via socket');
+                this.init();
+            });
+
+            socket.on('whatsapp-reset', () => {
+                console.log('WhatsApp reset requested via socket');
+                this.reset();
+            });
+
+            socket.on('whatsapp-logout', () => {
+                console.log('WhatsApp logout requested via socket');
+                this.logout();
+            });
         });
+    }
+
+    private formatJid(phone: string) {
+        let id = phone.replace(/\D/g, '');
+        if (!id.endsWith('@s.whatsapp.net')) {
+            id += '@s.whatsapp.net';
+        }
+        return id;
     }
 
     public static getInstance(io?: SocketServer): WhatsAppManager {
@@ -44,12 +68,81 @@ export class WhatsAppManager {
             // Refresh io if needed
             globalInstance.whatsappManager.io = io;
             globalInstance.whatsappManager.setupSocketHandlers();
+            console.log('WhatsAppManager instance refreshed');
         }
         return globalInstance.whatsappManager;
     }
 
+    public async logout() {
+        console.log('--- LOGGING OUT FROM WHATSAPP ---');
+        try {
+            if (this.sock) {
+                console.log('Logging out from socket...');
+                try {
+                    await this.sock.logout();
+                } catch (e) {
+                    console.error('Error during sock.logout():', e);
+                }
+            }
+            // Small delay
+            await new Promise(resolve => setTimeout(resolve, 500));
+            // Reset also clears folder and instance
+            await this.reset();
+        } catch (error) {
+            console.error('Error during logout:', error);
+            // Fallback to manual reset if logout fails
+            await this.reset();
+        }
+    }
+
+    public async reset() {
+        console.log('--- RESETTING WHATSAPP SESSION ---');
+        try {
+            this.isReady = false;
+            this.qr = null;
+            this.isInitializing = false;
+
+            if (this.sock) {
+                console.log('Ending existing socket...');
+                try {
+                    this.sock.ev.removeAllListeners('connection.update');
+                    this.sock.ev.removeAllListeners('creds.update');
+                    this.sock.end(undefined);
+                } catch (e) {
+                    console.error('Error ending socket during reset:', e);
+                }
+                this.sock = null;
+            }
+
+            // Small delay to ensure files are released
+            await new Promise(resolve => setTimeout(resolve, 1000));
+
+            console.log('Clearing auth folder...');
+            try {
+                if (fs.existsSync(this.authFolder)) {
+                    fs.rmSync(this.authFolder, { recursive: true, force: true });
+                    console.log('Auth folder cleared successfully');
+                }
+            } catch (e) {
+                console.error('Error clearing auth folder:', e);
+            }
+
+            this.io?.emit('whatsapp-status', this.getStatus());
+            console.log('Triggering fresh init after reset...');
+            await this.init();
+        } catch (error) {
+            console.error('Critical error during reset:', error);
+            this.isInitializing = false;
+        }
+    }
+
     async init() {
         if (this.isInitializing) return;
+        if (this.isReady) {
+            console.log('WhatsApp already connected');
+            this.io?.emit('whatsapp-status', this.getStatus());
+            return;
+        }
         this.isInitializing = true;
 
         try {
@@ -64,30 +157,29 @@ export class WhatsAppManager {
                 }
             }
 
-            console.log('--- Initializing WhatsApp Socket ---');
-            const { state, saveCreds } = await useMultiFileAuthState(this.authFolder);
+        console.log('--- Initializing WhatsApp Socket ---');
+        this.io?.emit('whatsapp-status', this.getStatus());
+        const { state, saveCreds } = await useMultiFileAuthState(this.authFolder);
+            const { version, isLatest } = await fetchLatestBaileysVersion();
+            console.log(`Using WA version: ${version.join('.')}, isLatest: ${isLatest}`);
 
             this.sock = makeWASocket({
-                auth: {
-                    creds: state.creds,
-                    keys: makeCacheableSignalKeyStore(state.keys, logger as any),
-                },
-                printQRInTerminal: false,
+                version,
+                auth: state,
                 logger: logger as any,
-                browser: ['Linux', 'Chrome', '121.0.6167.184'],
-                connectTimeoutMs: 60000,
-                defaultQueryTimeoutMs: 60000,
-                generateHighQualityLinkPreview: false,
-                retryRequestDelayMs: 5000,
+                browser: ['Ubuntu', 'Chrome', '120.0.6099.129'],
             });
 
-            this.sock.ev.on('creds.update', saveCreds);
+            this.sock.ev.on('creds.update', () => {
+                console.log('--- CREDS UPDATED, SAVING... ---');
+                saveCreds();
+            });
 
             this.sock.ev.on('connection.update', (update) => {
                 const { connection, lastDisconnect, qr } = update;
 
                 if (qr) {
-                    console.log('--- NEW QR CODE GENERATED ---');
+                    console.log('--- NEW QR CODE GENERATED, emitting to socket ---');
                     this.qr = qr;
                     this.io?.emit('whatsapp-qr', qr);
                     this.io?.emit('whatsapp-status', this.getStatus());
@@ -99,6 +191,13 @@ export class WhatsAppManager {
                     const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
 
                     console.log(`WhatsApp CLOSED. Msg: ${error?.message}, Status: ${statusCode}, Reconnecting: ${shouldReconnect}`);
+
+                    if (statusCode === 401) {
+                        console.log('Unauthorized (401), triggering reset...');
+                        // Use setImmediate or process.nextTick to avoid recursion issues in event emitter
+                        setImmediate(() => this.reset());
+                        return;
+                    }
 
                     this.isReady = false;
                     this.qr = null;
@@ -153,14 +252,29 @@ export class WhatsAppManager {
                 // Random delay 3-5 seconds
                 const delay = Math.floor(Math.random() * 2000) + 3000;
                 await new Promise(resolve => setTimeout(resolve, delay));
-                
-                await this.sendMessage(lead.phone, message, media);
+
+                // Wrap sendMessage in an 8-second timeout
+                const sendWithTimeout = async () => {
+                    const timeoutPromise = new Promise((_, reject) => {
+                        setTimeout(() => reject(new Error('SEND_TIMEOUT')), 8000);
+                    });
+
+                    return Promise.race([
+                        this.sendMessage(lead.phone, message, media),
+                        timeoutPromise
+                    ]);
+                };
+
+                await sendWithTimeout();
                 this.io?.emit('bulk-send-status', { phone: lead.phone, status: 'sent' } as BulkSendUpdate);
-            } catch (error) {
+            } catch (error: any) {
                 console.error(`Failed to send to ${lead.phone}:`, error);
-                this.io?.emit('bulk-send-status', { phone: lead.phone, status: 'failed', error: String(error) } as BulkSendUpdate);
+                const errorMessage = error?.message === 'SEND_TIMEOUT' ? 'Timed out after 8s' : String(error);
+                this.io?.emit('bulk-send-status', { phone: lead.phone, status: 'failed', error: errorMessage } as BulkSendUpdate);
             }
         }
+        console.log('--- BULK SEND COMPLETED ---');
+        this.io?.emit('bulk-send-completed', { total: leads.length });
     }
 
     getStatus(): WhatsAppStatus {

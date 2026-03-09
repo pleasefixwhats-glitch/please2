@@ -21,13 +21,26 @@ const upload = multer({ storage: multer.memoryStorage() });
 
 export function initWhatsApp(httpServer: any) {
   const globalAny = global as any;
-  if (!globalAny.io) {
-    console.log('--- Creating new Socket.io server ---');
-    globalAny.io = new SocketServer(httpServer, {
-      cors: { origin: "*" },
-      path: '/socket.io',
-    });
+
+  // If we have an existing IO server, we might need to close it or re-attach
+  // In development, Vite restarts might provide a new httpServer
+  if (globalAny.io) {
+    console.log('--- Closing previous Socket.io server ---');
+    try {
+      globalAny.io.close();
+    } catch (e) {
+      console.error('Error closing old Socket.io server:', e);
+    }
+    globalAny.io = null;
   }
+
+  console.log('--- Creating new Socket.io server ---');
+  globalAny.io = new SocketServer(httpServer, {
+    cors: { origin: "*" },
+    path: '/socket.io',
+    transports: ['websocket', 'polling']
+  });
+
   return WhatsAppManager.getInstance(globalAny.io);
 }
 

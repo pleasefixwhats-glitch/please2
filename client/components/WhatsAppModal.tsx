@@ -36,8 +36,6 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
     const [file, setFile] = useState<File | null>(null);
     const [isSending, setIsSending] = useState(false);
     const [updates, setUpdates] = useState<Record<string, BulkSendUpdate>>({});
-    const [history, setHistory] = useState<any[]>([]);
-    const [selectedChat, setSelectedChat] = useState<string | null>(null);
     const socketRef = useRef<Socket | null>(null);
 
     const unlockedSelectedLeads = selectedLeads.filter(l => l.phoneUnlocked);
@@ -49,11 +47,18 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
 
             socketRef.current.on('connect', () => {
                 console.log('Socket.io connected with ID:', socketRef.current?.id);
+                // Trigger WhatsApp initialization ONLY when the modal is opened
+                socketRef.current?.emit('whatsapp-init');
             });
 
             socketRef.current.on('connect_error', (err) => {
                 console.error('Socket.io connection error:', err);
-                toast.error('Connection error. Please try again.');
+                // Try websocket transport if polling fails
+                if (socketRef.current && socketRef.current.io.opts.transports.includes('polling')) {
+                    console.log('Switching to websocket transport...');
+                    socketRef.current.io.opts.transports = ['websocket'];
+                }
+                toast.error('Connection error. Retrying...');
             });
 
             socketRef.current.on('whatsapp-status', (newStatus: WhatsAppStatus) => {
@@ -67,19 +72,25 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
             });
 
             socketRef.current.on('bulk-send-status', (update: BulkSendUpdate) => {
-                setUpdates(prev => ({ ...prev, [update.phone]: update }));
-                if (Object.keys(updates).length + 1 >= unlockedSelectedLeads.length) {
-                    setIsSending(false);
-                }
+                setUpdates(prev => {
+                    const next = { ...prev, [update.phone]: update };
+                    // We now use bulk-send-completed for final state, but keep this as safety
+                    return next;
+                });
             });
 
-            socketRef.current.on('chat-history', ({ phone, messages }) => {
-                setHistory(messages);
+            socketRef.current.on('bulk-send-completed', ({ total }) => {
+                setIsSending(false);
+                toast.success(`Bulk sending to ${total} leads completed!`);
             });
 
-            if (unlockedSelectedLeads.length === 1) {
-                setSelectedChat(unlockedSelectedLeads[0].phone);
-                socketRef.current.emit('get-chat-history', unlockedSelectedLeads[0].phone);
+            if (unlockedSelectedLeads.length > 0) {
+                // Initialize updates state with pending status for all leads
+                const initialUpdates: Record<string, BulkSendUpdate> = {};
+                unlockedSelectedLeads.forEach(l => {
+                    initialUpdates[l.phone] = { phone: l.phone, status: 'pending' as any };
+                });
+                setUpdates(initialUpdates);
             }
         }
 
@@ -90,6 +101,24 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
             }
         };
     }, [open]);
+
+    const handleReset = () => {
+        if (socketRef.current) {
+            console.log('Requesting WhatsApp reset...');
+            setStatus({ isReady: false, qr: null });
+            socketRef.current.emit('whatsapp-reset');
+            toast.info("Resetting session, please wait for new QR code...");
+        }
+    };
+
+    const handleLogout = () => {
+        if (socketRef.current) {
+            console.log('Requesting WhatsApp logout...');
+            setStatus({ isReady: false, qr: null });
+            socketRef.current.emit('whatsapp-logout');
+            toast.info("Logging out...");
+        }
+    };
 
     const handleSend = async () => {
         if (!message && !file) {
@@ -173,17 +202,17 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
                         </div>
 
                         <div className="flex items-center gap-2">
-                            <Input 
-                                type="file" 
-                                id="media-upload" 
-                                className="hidden" 
+                            <Input
+                                type="file"
+                                id="media-upload"
+                                className="hidden"
                                 accept="image/*"
                                 onChange={(e) => setFile(e.target.files?.[0] || null)}
                                 disabled={isSending}
                             />
-                            <Button 
-                                variant="outline" 
-                                size="sm" 
+                            <Button
+                                variant="outline"
+                                size="sm"
                                 onClick={() => document.getElementById('media-upload')?.click()}
                                 disabled={isSending}
                                 className="h-9"
@@ -196,40 +225,90 @@ export function WhatsAppModal({ open, onOpenChange, selectedLeads }: WhatsAppMod
                             )}
                         </div>
 
-                        {isSending && (
-                            <div className="max-h-[120px] overflow-y-auto border rounded-md p-2 text-xs space-y-1 bg-slate-50 dark:bg-slate-900">
-                                {Object.values(updates).map((update, i) => (
-                                    <div key={i} className="flex items-center justify-between">
-                                        <span className="truncate flex-1">{update.phone}</span>
-                                        {update.status === 'sent' 
-                                            ? <CheckCircle2 className="h-3 w-3 text-green-500 ml-2" />
-                                            : <XCircle className="h-3 w-3 text-red-500 ml-2" title={update.error} />
-                                        }
+                        {unlockedSelectedLeads.length > 0 && (
+                            <div className="space-y-2">
+                                <label className="text-sm font-medium">Recipients Status</label>
+                                <ScrollArea className="h-[200px] w-full rounded-md border p-2 bg-slate-50 dark:bg-slate-900 shadow-inner">
+                                    <div className="space-y-1">
+                                        {unlockedSelectedLeads.map((lead) => {
+                                            const update = updates[lead.phone];
+                                            const statusText = update?.status || 'pending';
+
+                                            return (
+                                                <div key={lead.id} className="flex items-center justify-between p-2 rounded hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                                                    <div className="flex flex-col">
+                                                        <span className="text-sm font-medium">{lead.name}</span>
+                                                        <span className="text-[10px] text-slate-500">{lead.phone}</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-2">
+                                                        {statusText === 'sent' && (
+                                                            <div className="flex items-center gap-1 text-green-600 text-[10px] font-bold">
+                                                                <CheckCircle2 className="h-4 w-4" />
+                                                                SENT
+                                                            </div>
+                                                        )}
+                                                        {statusText === 'failed' && (
+                                                            <div className="flex items-center gap-1 text-red-600 text-[10px] font-bold" title={update?.error}>
+                                                                <XCircle className="h-4 w-4" />
+                                                                NOT SENT
+                                                            </div>
+                                                        )}
+                                                        {statusText === 'pending' && (
+                                                            <div className="flex items-center gap-1 text-slate-400 text-[10px] font-bold italic">
+                                                                {isSending ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                                                                PENDING
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
                                     </div>
-                                ))}
-                                {Object.keys(updates).length < unlockedSelectedLeads.length && (
-                                    <div className="flex items-center gap-2 text-slate-500 italic">
-                                        <Loader2 className="h-3 w-3 animate-spin" />
-                                        Sending in progress...
-                                    </div>
-                                )}
+                                </ScrollArea>
                             </div>
                         )}
                     </div>
                 )}
 
                 <DialogFooter className="gap-2 sm:gap-0">
-                    <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
-                    {status.isReady && (
-                        <Button 
-                            className="bg-[#25D366] hover:bg-[#128C7E] text-white" 
-                            onClick={handleSend}
-                            disabled={isSending || unlockedSelectedLeads.length === 0}
-                        >
-                            <Send className="h-4 w-4 mr-2" />
-                            {isSending ? 'Sending...' : 'Send Bulk Message'}
-                        </Button>
-                    )}
+                    <div className="flex w-full justify-between items-center">
+                        <div className="flex gap-2">
+                            {status.isReady && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-xs text-red-500 hover:text-red-600 hover:bg-red-50"
+                                    onClick={handleLogout}
+                                >
+                                    Log Out
+                                </Button>
+                            )}
+                            {!status.isReady && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-xs text-red-500 hover:text-red-600 hover:bg-red-50"
+                                    onClick={handleReset}
+                                >
+                                    Reset Connection
+                                </Button>
+                            )}
+                        </div>
+                        <div className="flex gap-2">
+                            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>Close</Button>
+                            {status.isReady && (
+                                <Button
+                                    className="bg-[#25D366] hover:bg-[#128C7E] text-white"
+                                    size="sm"
+                                    onClick={handleSend}
+                                    disabled={isSending || unlockedSelectedLeads.length === 0}
+                                >
+                                    <Send className="h-4 w-4 mr-2" />
+                                    {isSending ? 'Sending...' : 'Send Bulk Message'}
+                                </Button>
+                            )}
+                        </div>
+                    </div>
                 </DialogFooter>
             </DialogContent>
         </Dialog>
