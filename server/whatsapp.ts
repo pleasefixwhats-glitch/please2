@@ -21,28 +21,10 @@ export class WhatsAppManager {
     private isReady: boolean = false;
     private authFolder = 'auth_info_baileys';
     private isInitializing: boolean = false;
-    private messages: Record<string, any[]> = {};
-    private storeFile = 'baileys_store.json';
 
     private constructor(io: SocketServer) {
         this.io = io;
         console.log('WhatsAppManager instance created');
-
-        try {
-            if (fs.existsSync(this.storeFile)) {
-                this.messages = JSON.parse(fs.readFileSync(this.storeFile, 'utf-8'));
-            }
-        } catch (e) {
-            console.log('No store file found or invalid JSON, starting fresh');
-        }
-
-        setInterval(() => {
-            try {
-                fs.writeFileSync(this.storeFile, JSON.stringify(this.messages));
-            } catch (e) {
-                console.error('Failed to save store:', e);
-            }
-        }, 10_000);
 
         this.setupSocketHandlers();
     }
@@ -52,13 +34,6 @@ export class WhatsAppManager {
             console.log('Socket client connected, ID:', socket.id);
             socket.emit('whatsapp-status', this.getStatus());
 
-            socket.on('get-chat-history', (phone: string) => {
-                const jid = this.formatJid(phone);
-                const history = this.messages[jid] || [];
-                console.log(`Sending history for ${phone}: ${history.length} messages`);
-                socket.emit('chat-history', { phone, messages: history });
-            });
-
             socket.on('whatsapp-init', () => {
                 console.log('WhatsApp initialization requested via socket');
                 this.init();
@@ -67,6 +42,11 @@ export class WhatsAppManager {
             socket.on('whatsapp-reset', () => {
                 console.log('WhatsApp reset requested via socket');
                 this.reset();
+            });
+
+            socket.on('whatsapp-logout', () => {
+                console.log('WhatsApp logout requested via socket');
+                this.logout();
             });
         });
     }
@@ -91,6 +71,28 @@ export class WhatsAppManager {
             console.log('WhatsAppManager instance refreshed');
         }
         return globalInstance.whatsappManager;
+    }
+
+    public async logout() {
+        console.log('--- LOGGING OUT FROM WHATSAPP ---');
+        try {
+            if (this.sock) {
+                console.log('Logging out from socket...');
+                try {
+                    await this.sock.logout();
+                } catch (e) {
+                    console.error('Error during sock.logout():', e);
+                }
+            }
+            // Small delay
+            await new Promise(resolve => setTimeout(resolve, 500));
+            // Reset also clears folder and instance
+            await this.reset();
+        } catch (error) {
+            console.error('Error during logout:', error);
+            // Fallback to manual reset if logout fails
+            await this.reset();
+        }
     }
 
     public async reset() {
@@ -173,34 +175,6 @@ export class WhatsAppManager {
                 saveCreds();
             });
 
-            this.sock.ev.on('messages.upsert', ({ messages, type }) => {
-                if (type === 'notify') {
-                    for (const msg of messages) {
-                        const jid = msg.key.remoteJid;
-                        if (!jid) continue;
-                        if (!this.messages[jid]) this.messages[jid] = [];
-                        this.messages[jid].push(msg);
-                        if (this.messages[jid].length > 50) this.messages[jid].shift();
-
-                        // Notify client if they are viewing this chat
-                        this.io?.emit('new-message', { jid, message: msg });
-                    }
-                }
-            });
-
-            this.sock.ev.on('messaging-history.set', ({ chats, contacts, messages, isLatest }) => {
-                console.log(`Received history sync: ${messages.length} messages`);
-                for (const msg of messages) {
-                    const jid = msg.key.remoteJid;
-                    if (!jid) continue;
-                    if (!this.messages[jid]) this.messages[jid] = [];
-                    // Check if message already exists
-                    if (!this.messages[jid].find(m => m.key.id === msg.key.id)) {
-                        this.messages[jid].push(msg);
-                    }
-                }
-            });
-
             this.sock.ev.on('connection.update', (update) => {
                 const { connection, lastDisconnect, qr } = update;
 
@@ -278,12 +252,25 @@ export class WhatsAppManager {
                 // Random delay 3-5 seconds
                 const delay = Math.floor(Math.random() * 2000) + 3000;
                 await new Promise(resolve => setTimeout(resolve, delay));
-                
-                await this.sendMessage(lead.phone, message, media);
+
+                // Wrap sendMessage in an 8-second timeout
+                const sendWithTimeout = async () => {
+                    const timeoutPromise = new Promise((_, reject) => {
+                        setTimeout(() => reject(new Error('SEND_TIMEOUT')), 8000);
+                    });
+
+                    return Promise.race([
+                        this.sendMessage(lead.phone, message, media),
+                        timeoutPromise
+                    ]);
+                };
+
+                await sendWithTimeout();
                 this.io?.emit('bulk-send-status', { phone: lead.phone, status: 'sent' } as BulkSendUpdate);
-            } catch (error) {
+            } catch (error: any) {
                 console.error(`Failed to send to ${lead.phone}:`, error);
-                this.io?.emit('bulk-send-status', { phone: lead.phone, status: 'failed', error: String(error) } as BulkSendUpdate);
+                const errorMessage = error?.message === 'SEND_TIMEOUT' ? 'Timed out after 8s' : String(error);
+                this.io?.emit('bulk-send-status', { phone: lead.phone, status: 'failed', error: errorMessage } as BulkSendUpdate);
             }
         }
         console.log('--- BULK SEND COMPLETED ---');
